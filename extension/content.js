@@ -270,7 +270,7 @@
     }
     if (q.getAttribute('aria-disabled') === 'true' || q.disabled) {
       closeMenus();
-      throw new Error(`${quality.menu} is not available on your Flow plan`);
+      throw new Error(`${quality.menu} is disabled in Flow's menu for this image (it may need a higher Flow plan)`);
     }
     q.click();
     await sleep(150);
