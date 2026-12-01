@@ -5,9 +5,8 @@ let tabId = null;
 let items = [];
 const selected = new Set();
 
-function send(msg) {
-  return chrome.tabs.sendMessage(tabId, msg);
-}
+const send = (msg) => chrome.tabs.sendMessage(tabId, msg);
+const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 async function ensureContentScript() {
   try {
@@ -19,12 +18,15 @@ async function ensureContentScript() {
   }
 }
 
+// ---------- selection grid ----------
+
 function updateSelection() {
   $('selCount').textContent = `${selected.size} of ${items.length} selected`;
   $('selectAll').checked = selected.size === items.length && items.length > 0;
   $('selectAll').indeterminate = selected.size > 0 && selected.size < items.length;
-  $('downloadBtn').disabled = selected.size === 0;
-  $('downloadBtn').textContent = selected.size ? `Download ${selected.size} image${selected.size > 1 ? 's' : ''}` : 'Download';
+  const busy = !$('cancelBtn').hidden;
+  $('downloadBtn').disabled = busy || selected.size === 0;
+  $('downloadBtn').textContent = selected.size ? `Download ${plural(selected.size, 'image')}` : 'Download';
   document.querySelectorAll('.tile').forEach((t) => {
     const on = selected.has(t.dataset.id);
     t.classList.toggle('selected', on);
@@ -35,7 +37,7 @@ function updateSelection() {
 function renderGrid() {
   const grid = $('grid');
   grid.textContent = '';
-  items.forEach((it, i) => {
+  items.forEach((it) => {
     const tile = document.createElement('div');
     tile.className = 'tile';
     tile.dataset.id = it.id;
@@ -47,7 +49,7 @@ function renderGrid() {
     if (it.thumb) img.src = it.thumb;
     const num = document.createElement('span');
     num.className = 'num';
-    num.textContent = i + 1;
+    num.textContent = it.index;
     tile.append(img, cb, num);
     tile.addEventListener('click', () => {
       selected.has(it.id) ? selected.delete(it.id) : selected.add(it.id);
@@ -57,38 +59,57 @@ function renderGrid() {
   });
 }
 
+function showScan(scan, note = '') {
+  items = scan.items || [];
+  selected.clear();
+  items.forEach((it) => selected.add(it.id));
+  if (!$('folder').value) $('folder').value = scan.project || '';
+  $('status').textContent = (items.length ? `Found ${plural(items.length, 'image')}` : 'No images found') + note;
+  $('toolbar').hidden = !items.length;
+  $('options').disabled = !items.length;
+  renderGrid();
+  updateSelection();
+}
+
+// ---------- scanning ----------
+
 async function scan() {
   $('scanBtn').disabled = true;
+  $('cancelScanBtn').hidden = false;
+  $('downloadBtn').disabled = true;
   $('status').textContent = 'Scanning… (the page will scroll)';
   try {
-    const res = await send({ type: 'scan', options: { thumbs: true } });
+    const res = await send({ type: 'scan' });
     if (!res?.ok) throw new Error(res?.error || 'Scan failed');
-    items = res.items;
-    selected.clear();
-    items.forEach((it) => selected.add(it.id));
-    if (!$('folder').value) $('folder').value = res.project;
-    $('status').textContent = items.length ? `Found ${items.length} image${items.length > 1 ? 's' : ''}` : 'No images found';
-    $('toolbar').hidden = !items.length;
-    $('options').disabled = !items.length;
-    renderGrid();
-    updateSelection();
+    showScan(res);
   } catch (e) {
-    $('status').textContent = `Error: ${e.message}`;
+    $('status').textContent = `Scan: ${e.message}`;
   } finally {
     $('scanBtn').disabled = false;
+    $('cancelScanBtn').hidden = true;
+    updateSelection();
   }
 }
 
+// ---------- progress ----------
+
 function showProgress(p) {
   if (!p) return;
+  const running = p.state === 'running';
+  const handled = p.done + p.failed + (p.skipped || 0);
   $('progressWrap').hidden = false;
   $('progress').max = p.total || 1;
-  $('progress').value = p.done + p.failed;
-  const running = p.state === 'running';
+  $('progress').value = handled;
+  const parts = [`${p.done} saved`];
+  if (p.skipped) parts.push(`${p.skipped} already saved`);
+  if (p.failed) parts.push(`${p.failed} failed`);
+  if (p.recovered) parts.push(`${p.recovered} recovered late`);
+  const notRun = (p.total || 0) - handled;
+  if (!running && notRun > 0) parts.push(`${notRun} not downloaded`);
+  const where = p.lastPath ? ` — in ${p.lastPath.replace(/[\\/][^\\/]*$/, '')}` : '';
   $('progressText').textContent = running
-    ? `Downloading ${p.done + p.failed}/${p.total}…`
-    : `${p.state === 'cancelled' ? 'Cancelled' : 'Done'}: ${p.done} saved${p.failed ? `, ${p.failed} failed` : ''}` +
-      (p.lastPath ? ` — in ${p.lastPath.replace(/[\\/][^\\/]*$/, '')}` : '');
+    ? `Downloading ${handled}/${p.total}… (${parts.join(', ')})`
+    : `${p.state === 'cancelled' ? 'Stopped' : 'Done'}: ${parts.join(', ')}${where}`;
   $('errors').textContent = '';
   (p.errors || []).forEach((e) => {
     const li = document.createElement('li');
@@ -96,34 +117,110 @@ function showProgress(p) {
     $('errors').append(li);
   });
   $('cancelBtn').hidden = !running;
-  $('downloadBtn').disabled = running || selected.size === 0;
   $('scanBtn').disabled = running;
+  updateSelection();
 }
 
-async function startDownload() {
-  const ids = items.filter((it) => selected.has(it.id)).map((it) => it.id);
-  const options = {
-    ids,
+// ---------- download ----------
+
+function options() {
+  return {
+    ids: items.filter((it) => selected.has(it.id)).map((it) => it.id),
     quality: $('quality').value,
     toJpeg: $('toJpeg').checked,
     folder: $('folder').value.trim(),
-    includeLabel: $('includeLabel').checked
+    includeLabel: $('includeLabel').checked,
+    skipExisting: $('skipExisting').checked
   };
-  chrome.storage.local.set({ quality: options.quality, includeLabel: options.includeLabel, toJpeg: options.toJpeg });
-  const res = await send({ type: 'startDownload', options });
-  if (!res?.ok) {
-    $('progressWrap').hidden = false;
-    $('progressText').textContent = `Error: ${res?.error || 'could not start'}`;
-    return;
-  }
-  showProgress({ done: 0, failed: 0, total: ids.length, state: 'running' });
 }
 
+function askConfirm(text) {
+  return new Promise((resolve) => {
+    $('confirmText').textContent = text;
+    $('confirmBox').hidden = false;
+    $('downloadBtn').disabled = true;
+    const done = (v) => {
+      $('confirmBox').hidden = true;
+      $('confirmYes').onclick = $('confirmNo').onclick = null;
+      updateSelection();
+      resolve(v);
+    };
+    $('confirmYes').onclick = () => done(true);
+    $('confirmNo').onclick = () => done(false);
+  });
+}
+
+async function startDownload() {
+  const opts = options();
+  if (!opts.ids.length) return;
+  chrome.storage.local.set({
+    quality: opts.quality,
+    includeLabel: opts.includeLabel,
+    toJpeg: opts.toJpeg,
+    skipExisting: opts.skipExisting
+  });
+  const setMsg = (t) => {
+    $('progressWrap').hidden = false;
+    $('progressText').textContent = t;
+    $('errors').textContent = '';
+  };
+
+  // For Flow-side downloads, check the option on the first image first: is it
+  // enabled, and does it cost credits?
+  if (opts.quality !== 'preview') {
+    $('downloadBtn').disabled = true;
+    setMsg('Checking Flow\'s download options…');
+    const probe = await send({ type: 'probe', id: opts.ids[0], quality: opts.quality }).catch((e) => ({ ok: false, error: e.message }));
+    if (!probe?.ok) {
+      setMsg(`Error: ${probe?.error || 'could not read Flow\'s menu'}`);
+      updateSelection();
+      return;
+    }
+    if (probe.disabled) {
+      setMsg(`${opts.quality.toUpperCase()} is disabled in Flow for your account (it may need a higher plan or more credits).`);
+      updateSelection();
+      return;
+    }
+    $('progressWrap').hidden = true;
+    if (probe.credits > 0) {
+      const total = probe.credits * opts.ids.length;
+      const ok = await askConfirm(
+        `Flow charges ${plural(probe.credits, 'credit')} per ${opts.quality.toUpperCase()} upscale ` +
+          `("${probe.caption}"). Up to ${plural(total, 'credit')} for ${plural(opts.ids.length, 'image')}` +
+          (opts.skipExisting ? ' (images already saved are skipped and cost nothing).' : '.')
+      );
+      if (!ok) return;
+    }
+  }
+
+  const res = await send({ type: 'startDownload', options: opts }).catch((e) => ({ ok: false, error: e.message }));
+  if (!res?.ok) {
+    setMsg(`Error: ${res?.error || 'could not start'}`);
+    if (/scan/i.test(res?.error || '')) scan();
+    return;
+  }
+  showProgress({ done: 0, failed: 0, skipped: 0, total: opts.ids.length, state: 'running' });
+}
+
+// ---------- wiring ----------
+
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (msg?.type === 'progress' && sender.tab?.id === tabId) showProgress(msg);
+  if (sender.tab?.id !== tabId) return;
+  if (msg?.type === 'progress') showProgress(msg);
+  if (msg?.type === 'scanProgress') $('status').textContent = `Scanning… ${plural(msg.found, 'image')} found`;
 });
 
+async function showUpdate() {
+  const u = await chrome.runtime.sendMessage({ type: 'checkUpdate' }).catch(() => null);
+  if (!u?.available) return;
+  $('updateText').textContent = `Update available: v${u.latest} (you have v${u.current}).`;
+  $('updateZip').href = u.zip;
+  $('updateRepo').href = u.url;
+  $('updateBox').hidden = false;
+}
+
 async function init() {
+  showUpdate();
   // ?tabId=N lets the popup be opened as a normal page for testing.
   const forced = Number(new URLSearchParams(location.search).get('tabId'));
   const [tab] = forced
@@ -136,12 +233,14 @@ async function init() {
   tabId = tab.id;
   $('app').hidden = false;
 
-  const prefs = await chrome.storage.local.get(['quality', 'includeLabel', 'toJpeg']);
-  if (prefs.quality) $('quality').value = prefs.quality;
-  if (typeof prefs.includeLabel === 'boolean') $('includeLabel').checked = prefs.includeLabel;
-  if (typeof prefs.toJpeg === 'boolean') $('toJpeg').checked = prefs.toJpeg;
+  const prefs = await chrome.storage.local.get(['quality', 'includeLabel', 'toJpeg', 'skipExisting']);
+  if (prefs.quality && [...$('quality').options].some((o) => o.value === prefs.quality)) $('quality').value = prefs.quality;
+  for (const k of ['includeLabel', 'toJpeg', 'skipExisting']) {
+    if (typeof prefs[k] === 'boolean') $(k).checked = prefs[k];
+  }
 
   $('scanBtn').addEventListener('click', scan);
+  $('cancelScanBtn').addEventListener('click', () => send({ type: 'cancel' }));
   $('downloadBtn').addEventListener('click', startDownload);
   $('cancelBtn').addEventListener('click', () => send({ type: 'cancel' }));
   $('selectAll').addEventListener('change', (e) => {
@@ -152,16 +251,24 @@ async function init() {
 
   try {
     const ping = await ensureContentScript();
-    const last = await chrome.runtime.sendMessage({ type: 'getProgress', tabId });
+    const cached = await send({ type: 'getScan' });
+    if (cached?.scan) {
+      const mins = Math.round((Date.now() - cached.scan.at) / 60000);
+      showScan(cached.scan, mins >= 1 ? ` · scanned ${mins} min ago` : '');
+    }
     if (ping?.busy) {
       $('status').textContent = 'Download in progress…';
-      showProgress(last || { done: 0, failed: 0, total: 0, state: 'running' });
+      showProgress(ping.stats);
+    } else if (ping?.scanning) {
+      $('status').textContent = 'Scanning…';
+      $('cancelScanBtn').hidden = false;
     } else {
+      const last = await chrome.runtime.sendMessage({ type: 'getProgress', tabId });
       if (last && last.state !== 'running') showProgress(last);
-      scan();
+      if (!cached?.scan) scan();
     }
   } catch (e) {
-    $('status').textContent = `Could not reach the page: ${e.message}. Try reloading the tab.`;
+    $('status').textContent = `Could not reach the page: ${e.message}. Try reloading the Flow tab.`;
   }
 }
 

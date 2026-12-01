@@ -11,15 +11,23 @@
     <h1>Flow Bulk Downloader</h1>
   </header>
 
+  <div id="updateBox" class="update" hidden>
+    <span id="updateText"></span>
+    <a id="updateZip" href="#" target="_blank" rel="noopener">Download</a>
+    <a id="updateRepo" href="#" target="_blank" rel="noopener">What's new</a>
+  </div>
+
   <section id="notFlow" hidden>
     <p>Open a project on <strong>flow.google.com</strong>, then click the extension again.</p>
   </section>
 
   <main id="app" hidden>
     <div class="row">
-      <button id="scanBtn" class="secondary">Scan project</button>
+      <button id="scanBtn" class="secondary">Rescan</button>
+      <button id="cancelScanBtn" class="secondary" hidden>Stop scan</button>
       <span id="status" class="muted">Not scanned yet</span>
     </div>
+    <p class="hint">Scans what Flow is showing right now. Clear Flow's search and filters to include everything.</p>
 
     <div id="toolbar" class="row" hidden>
       <label class="check"><input type="checkbox" id="selectAll" checked /> Select all</label>
@@ -30,7 +38,7 @@
 
     <fieldset id="options" disabled>
       <label>Folder (inside Downloads)
-        <input type="text" id="folder" spellcheck="false" />
+        <input type="text" id="folder" spellcheck="false" maxlength="120" />
       </label>
       <div class="row">
         <label>Quality
@@ -38,13 +46,25 @@
             <option value="1k">1K · Original size</option>
             <option value="2k">2K · Upscaled</option>
             <option value="4k">4K · Upscaled</option>
+            <option value="8k">8K · Upscaled</option>
             <option value="preview">Quick · grid preview</option>
           </select>
         </label>
-        <label class="check"><input type="checkbox" id="toJpeg" checked /> Convert to JPG (95%)</label>
-        <label class="check"><input type="checkbox" id="includeLabel" checked /> Name files by caption</label>
+        <div class="checks">
+          <label class="check"><input type="checkbox" id="toJpeg" checked /> Convert to JPG (95%)</label>
+          <label class="check"><input type="checkbox" id="includeLabel" checked /> Name files by caption</label>
+          <label class="check"><input type="checkbox" id="skipExisting" checked /> Skip images already saved</label>
+        </div>
       </div>
     </fieldset>
+
+    <div id="confirmBox" class="confirm" hidden>
+      <p id="confirmText"></p>
+      <div class="row">
+        <button id="confirmYes">Download anyway</button>
+        <button id="confirmNo" class="secondary">Cancel</button>
+      </div>
+    </div>
 
     <div class="row">
       <button id="downloadBtn" disabled>Download</button>

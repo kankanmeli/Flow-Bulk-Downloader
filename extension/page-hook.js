@@ -1,44 +1,64 @@
 // Flow Bulk Downloader — runs in the page's MAIN world.
-// Flow saves downloads (1K original / 2K / 4K upscales) by creating a blob URL
-// and clicking a hidden <a download>. While the extension is capturing
-// (<html data-fbd-capture="1">), that click is swallowed and the blob is handed
-// to the extension's content script instead, so it can be saved under the
-// chosen folder and filename.
+//
+// Every Flow download goes through one helper: it makes a blob: URL, sets it on
+// a detached <a download="…">, calls .click(), then revokes the URL ~100 ms
+// later. We wrap createObjectURL (to keep a reference to image blobs) and
+// HTMLAnchorElement.prototype.click (to divert matching downloads to the
+// extension instead of the browser).
+//
+// What gets diverted is decided by attributes the content script sets on <html>:
+//   data-fbd-expect  comma-separated 8-char media-id prefixes we are waiting for
+//   data-fbd-any     "1" when exactly one download is pending and Flow's
+//                    filenames don't carry media ids, so any image counts
+// Anything else (the user's own downloads, ZIP exports, non-images) passes
+// through to the browser untouched.
 
 (() => {
   if (window.__fbdHookInstalled) return;
   window.__fbdHookInstalled = true;
   document.documentElement.dataset.fbdHook = '1';
 
-  const blobs = new Map(); // blob: URL -> Blob
+  const KEEP_MS = 2 * 60 * 1000;
+  const blobs = new Map(); // blob: URL -> Blob (images only)
   const origCreate = URL.createObjectURL;
-  const origRevoke = URL.revokeObjectURL;
   const origClick = HTMLAnchorElement.prototype.click;
 
   URL.createObjectURL = function (obj) {
     const url = origCreate.apply(this, arguments);
-    if (obj instanceof Blob) {
-      blobs.set(url, obj);
-      // Avoid holding big blobs forever if nobody claims them.
-      setTimeout(() => blobs.delete(url), 5 * 60 * 1000);
+    try {
+      if (obj instanceof Blob && /^image\//i.test(obj.type)) {
+        blobs.set(url, obj);
+        setTimeout(() => blobs.delete(url), KEEP_MS);
+      }
+    } catch {
+      /* never break the page */
     }
     return url;
   };
 
-  URL.revokeObjectURL = function (url) {
-    // Keep our copy; Flow may revoke right after click().
-    return origRevoke.apply(this, arguments);
-  };
+  function wanted(filename) {
+    const root = document.documentElement;
+    const expect = (root.dataset.fbdExpect || '').split(',').filter(Boolean);
+    if (!expect.length) return false;
+    const name = filename.toLowerCase();
+    if (expect.some((id8) => name.includes(id8.toLowerCase()))) return true;
+    return root.dataset.fbdAny === '1';
+  }
 
   HTMLAnchorElement.prototype.click = function () {
-    const capturing = document.documentElement.dataset.fbdCapture === '1';
-    if (capturing && this.hasAttribute('download') && this.href.startsWith('blob:')) {
-      const blob = blobs.get(this.href);
-      if (blob) {
-        blobs.delete(this.href);
-        window.postMessage({ __fbd: 'captured', filename: this.download || '', blob }, location.origin);
-        return;
+    try {
+      const href = this.href || '';
+      if (href.startsWith('blob:') && this.hasAttribute('download')) {
+        const blob = blobs.get(href);
+        const filename = this.download || '';
+        if (blob && wanted(filename)) {
+          blobs.delete(href);
+          window.postMessage({ __fbd: 'captured', filename, blob }, location.origin);
+          return;
+        }
       }
+    } catch {
+      /* fall through to the real click */
     }
     return origClick.apply(this, arguments);
   };

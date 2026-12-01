@@ -1,15 +1,17 @@
 {
   "manifest_version": 3,
   "name": "Flow Bulk Downloader",
-  "version": "1.0.0",
-  "description": "Bulk-download every image in a Google Flow project at 1K, 2K or 4K.",
+  "version": "1.1.0",
+  "description": "Bulk-download every image in a Google Flow project at 1K, 2K, 4K or 8K.",
   "permissions": [
     "downloads",
     "storage",
-    "scripting"
+    "scripting",
+    "alarms"
   ],
   "host_permissions": [
-    "https://flow.google.com/*"
+    "https://flow.google.com/*",
+    "https://raw.githubusercontent.com/*"
   ],
   "background": {
     "service_worker": "background.js"
