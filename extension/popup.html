@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Flow Bulk Downloader</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header>
+    <img src="icons/icon32.png" alt="" width="20" height="20" />
+    <h1>Flow Bulk Downloader</h1>
+  </header>
+
+  <section id="notFlow" hidden>
+    <p>Open a project on <strong>flow.google.com</strong>, then click the extension again.</p>
+  </section>
+
+  <main id="app" hidden>
+    <div class="row">
+      <button id="scanBtn" class="secondary">Scan project</button>
+      <span id="status" class="muted">Not scanned yet</span>
+    </div>
+
+    <div id="toolbar" class="row" hidden>
+      <label class="check"><input type="checkbox" id="selectAll" checked /> Select all</label>
+      <span id="selCount" class="muted"></span>
+    </div>
+
+    <div id="grid"></div>
+
+    <fieldset id="options" disabled>
+      <label>Folder (inside Downloads)
+        <input type="text" id="folder" spellcheck="false" />
+      </label>
+      <div class="row">
+        <label>Quality
+          <select id="quality">
+            <option value="1k">1K · Original size</option>
+            <option value="2k">2K · Upscaled</option>
+            <option value="4k">4K · Upscaled</option>
+            <option value="preview">Quick · grid preview</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="toJpeg" checked /> Convert to JPG (95%)</label>
+        <label class="check"><input type="checkbox" id="includeLabel" checked /> Name files by caption</label>
+      </div>
+    </fieldset>
+
+    <div class="row">
+      <button id="downloadBtn" disabled>Download</button>
+      <button id="cancelBtn" class="secondary" hidden>Cancel</button>
+    </div>
+
+    <div id="progressWrap" hidden>
+      <progress id="progress" value="0" max="1"></progress>
+      <div id="progressText" class="muted"></div>
+      <ul id="errors"></ul>
+    </div>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>
